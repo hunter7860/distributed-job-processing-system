@@ -8,19 +8,32 @@ import org.springframework.stereotype.Service;
 import com.jobprocessor.entity.Job;
 import com.jobprocessor.entity.JobStatus;
 import com.jobprocessor.exception.JobNotFoundException;
+import com.jobprocessor.messaging.JobProducer;
 import com.jobprocessor.repository.JobRepository;
+
+
 
 @Service
 public class JobService {
 
+    
+    private final JobProducer jobProducer;
     private final JobRepository jobRepository;
 
-    public JobService(JobRepository jobRepository) {
+    public JobService(JobRepository jobRepository, JobProducer jobProducer) {
         this.jobRepository = jobRepository;
+        this.jobProducer = jobProducer;
     }
 
     public Job createJob(Job job) {
-        return jobRepository.save(job);
+
+        // Step 1: Save job in PostgreSQL
+        Job savedJob = jobRepository.save(job);
+
+        // Step 2: Publish job ID to RabbitMQ
+        jobProducer.publishJob(savedJob.getId());
+
+        return savedJob;
     }
 
     public Job getJobById(Long id) {
