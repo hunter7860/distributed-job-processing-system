@@ -20,11 +20,13 @@ public class Job {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
-
+    
     private String taskName;
 
     @Column(columnDefinition = "TEXT")
     private String payload;
+    @Column(columnDefinition = "TEXT")
+    private String errorMessage;
 
     @Enumerated(EnumType.STRING)
     private JobStatus status;
@@ -87,5 +89,12 @@ public class Job {
 
     public LocalDateTime getUpdatedAt() {
         return updatedAt;
+    }
+    public String getErrorMessage() {
+    return errorMessage;
+    }
+
+    public void setErrorMessage(String errorMessage) {
+        this.errorMessage = errorMessage;
     }
 }

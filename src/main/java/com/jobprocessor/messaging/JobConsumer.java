@@ -28,19 +28,47 @@ public class JobConsumer {
                 .orElseThrow(() ->
                         new RuntimeException("Job not found: " + jobId));
 
-        // Step 2: Update status to PROCESSING
+        // Step 2: Mark job as PROCESSING
         job.setStatus(JobStatus.PROCESSING);
+        job.setErrorMessage(null);
         jobRepository.save(job);
 
         System.out.println("Processing job: " + job.getTaskName());
 
-        // Step 3: Simulate task execution
-        System.out.println("Executing task...");
+        try {
+            // Step 3: Execute the task
+            System.out.println("Executing task...");
 
-        // Step 4: Mark job as COMPLETED
-        job.setStatus(JobStatus.COMPLETED);
-        jobRepository.save(job);
+            // Temporary condition to test failure handling
+            if ("FAIL_TEST".equals(job.getTaskName())) {
+                throw new IllegalStateException("Simulated processing failure");
+            }
+            // Actual task execution will go here.
 
-        System.out.println("Job completed: " + jobId);
+            // Step 4: Mark job as COMPLETED
+            job.setStatus(JobStatus.COMPLETED);
+            job.setErrorMessage(null);
+
+            jobRepository.save(job);
+
+            System.out.println("Job completed: " + jobId);
+
+        } catch (Exception e) {
+
+            // Step 5: Mark job as FAILED
+            job.setStatus(JobStatus.FAILED);
+
+            String error = e.getMessage();
+
+            if (error == null || error.isBlank()) {
+                error = e.getClass().getSimpleName();
+            }
+
+            job.setErrorMessage(error);
+            jobRepository.save(job);
+
+            System.out.println("Job failed: " + jobId);
+            System.out.println("Reason: " + error);
+        }
     }
 }

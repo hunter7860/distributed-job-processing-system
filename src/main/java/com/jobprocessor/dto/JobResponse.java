@@ -12,6 +12,7 @@ public class JobResponse {
     private JobStatus status;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+    private String errorMessage;
 
     public JobResponse(Job job) {
         this.id = job.getId();
@@ -20,6 +21,7 @@ public class JobResponse {
         this.status = job.getStatus();
         this.createdAt = job.getCreatedAt();
         this.updatedAt = job.getUpdatedAt();
+        this.errorMessage = job.getErrorMessage();
     }
 
     public Long getId() {
@@ -44,5 +46,8 @@ public class JobResponse {
 
     public LocalDateTime getUpdatedAt() {
         return updatedAt;
+    }
+    public String getErrorMessage() {
+        return errorMessage;
     }
 }
