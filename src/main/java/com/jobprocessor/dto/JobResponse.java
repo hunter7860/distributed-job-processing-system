@@ -13,6 +13,7 @@ public class JobResponse {
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private String errorMessage;
+    private Integer retryCount;
 
     public JobResponse(Job job) {
         this.id = job.getId();
@@ -22,6 +23,8 @@ public class JobResponse {
         this.createdAt = job.getCreatedAt();
         this.updatedAt = job.getUpdatedAt();
         this.errorMessage = job.getErrorMessage();
+        this.retryCount = job.getRetryCount();
+        
     }
 
     public Long getId() {
@@ -49,5 +52,8 @@ public class JobResponse {
     }
     public String getErrorMessage() {
         return errorMessage;
+    }
+    public Integer getRetryCount() {
+        return retryCount;
     }
 }

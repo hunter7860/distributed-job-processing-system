@@ -22,6 +22,7 @@ public class Job {
     private Long id;
     
     private String taskName;
+    private Integer retryCount = 0;
 
     @Column(columnDefinition = "TEXT")
     private String payload;
@@ -91,10 +92,17 @@ public class Job {
         return updatedAt;
     }
     public String getErrorMessage() {
-    return errorMessage;
+        return errorMessage;
     }
 
     public void setErrorMessage(String errorMessage) {
         this.errorMessage = errorMessage;
+    }
+    public Integer getRetryCount() {
+        return retryCount;
+    }
+
+    public void setRetryCount(Integer retryCount) {
+        this.retryCount = retryCount;
     }
 }

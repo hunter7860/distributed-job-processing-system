@@ -26,9 +26,10 @@ import jakarta.validation.Valid;
 public class JobController {
 
     private final JobService jobService;
-
+    
     public JobController(JobService jobService) {
         this.jobService = jobService;
+        
     }
 
     // Create a new job
@@ -59,4 +60,5 @@ public class JobController {
         return jobService.getAllJobs(status, pageable)
                 .map(JobResponse::new);
     }
+    
 }
