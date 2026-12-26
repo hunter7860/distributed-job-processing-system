@@ -1,105 +1,147 @@
 # Distributed Job Processing System
 
-A backend application for asynchronous job processing built using **Java, Spring Boot, PostgreSQL, and RabbitMQ**.
+A distributed backend system for reliable asynchronous job processing, built using **Java 21, Spring Boot, PostgreSQL, RabbitMQ, and Docker**.
 
-The system accepts job requests through REST APIs, stores them in PostgreSQL, and publishes job IDs to RabbitMQ. A background consumer processes jobs asynchronously and updates their execution status.
+The system accepts jobs through REST APIs, persists them in PostgreSQL, and processes them asynchronously using RabbitMQ-based workers. It incorporates reliability mechanisms such as retry handling, dead-letter queues, transactional outbox publishing, crash recovery, and fencing tokens.
 
 ## Architecture
 
 ```text
-                  Client
-                    |
-                    | REST API
-                    v
-             Job Controller
-                    |
-                    v
-              Job Service
-               /       \
-              v         v
-        PostgreSQL   Job Producer
-                         |
-                         v
+                     Client
+                       |
+                       | REST API
+                       v
+                Job Controller
+                       |
+                       v
+                 Job Service
+                       |
+                       v
+                  PostgreSQL
+                   (Jobs)
+                       |
+                       v
+                Transactional
+                   Outbox
+                       |
+                       v
+                Outbox Publisher
+                       |
+                       v
                     RabbitMQ
-                         |
-                         v
-                    Job Consumer
-                         |
-                         v
-                   PostgreSQL
-                  (Update Status)
+                       |
+                       v
+                 Job Consumer
+                       |
+                       v
+                 Job Claiming
+                       |
+                       v
+                 Task Execution
+                       |
+                       v
+                  PostgreSQL
+                (Update Status)
+
+       Retry Queue  <---->  Main Queue
+            |
+            v
+       Dead Letter Queue
+
+       Recovery Scheduler
+              |
+              v
+       Detect Stale Jobs
+              |
+              v
+       Retry or Permanently Fail
 ```
 
 ## Tech Stack
 
-- **Language:** Java 21
-- **Backend:** Spring Boot
-- **Database:** PostgreSQL
-- **Message Broker:** RabbitMQ
-- **ORM:** Spring Data JPA / Hibernate
-- **Build Tool:** Maven
-- **Containerization:** Docker Compose
-- **API Testing:** Postman
+| Component | Technology |
+|---|---|
+| Language | Java 21 |
+| Backend | Spring Boot |
+| Database | PostgreSQL |
+| Message Broker | RabbitMQ |
+| ORM | Spring Data JPA / Hibernate |
+| Messaging | Spring AMQP |
+| Build Tool | Maven |
+| Containerization | Docker & Docker Compose |
+| Testing | JUnit 5, Mockito, Testcontainers |
+| CI/CD | GitHub Actions |
 
 ## Features
 
-- REST APIs to create and retrieve jobs.
+### 1. Asynchronous Job Processing
+- REST APIs for job creation and retrieval.
 - Persistent job storage using PostgreSQL.
-- Asynchronous job execution using RabbitMQ.
-- Producer-consumer messaging architecture.
-- Background job processing using Spring AMQP.
-- Job status tracking:
+- Asynchronous execution through RabbitMQ.
+- Producer-consumer architecture.
+- Job lifecycle tracking:
   - `PENDING`
   - `PROCESSING`
   - `COMPLETED`
-  - `FAILED` (defined status; failure handling is planned).
-- Pagination and sorting for job retrieval.
-- Filtering jobs by status.
+  - `FAILED`
+
+### 2. Reliable Message Publishing
+- Transactional Outbox Pattern for job creation and recovery-related events.
+- Outbox publisher periodically publishes pending events to RabbitMQ.
+- Publisher confirms to detect broker publishing failures.
+- Failed outbox publications remain available for subsequent attempts.
+
+### 3. Retry Mechanism and Dead Letter Queue
+- Failed jobs can be retried through a dedicated retry queue.
+- Retry queue uses message TTL and dead-letter exchange routing.
+- Maximum processing attempts are limited.
+- Jobs exceeding the retry limit are moved to the Dead Letter Queue (DLQ).
+
+### 4. Duplicate Message Protection
+- Atomic job claiming prevents multiple consumers from claiming the same pending job.
+- Duplicate deliveries cannot claim jobs that are already processing or completed.
+- Execution tokens protect database state from stale workers.
+
+### 5. Crash Recovery
+- Scheduled recovery detects jobs stuck in the `PROCESSING` state.
+- Stale jobs are either retried or permanently marked as failed.
+- Recovery operations update job state and create corresponding outbox events transactionally.
+
+### 6. REST API Features
+- Create and retrieve jobs.
+- Pagination and sorting.
+- Filter jobs by execution status.
 - Request validation.
 - Centralized exception handling.
-- Docker Compose configuration for RabbitMQ.
 
-## Project Structure
+## Job Lifecycle
 
 ```text
-src/main/java/com/jobprocessor/
-├── config/
-│   └── RabbitMQConfig.java
-├── controller/
-│   └── JobController.java
-├── dto/
-│   ├── CreateJobRequest.java
-│   └── JobResponse.java
-├── entity/
-│   ├── Job.java
-│   └── JobStatus.java
-├── exception/
-│   ├── GlobalExceptionHandler.java
-│   └── JobNotFoundException.java
-├── messaging/
-│   ├── JobProducer.java
-│   └── JobConsumer.java
-├── repository/
-│   └── JobRepository.java
-└── service/
-    └── JobService.java
-
-src/main/resources/
-└── application.properties
-
-docker-compose.yml
-pom.xml
+                  +---------+
+                  | PENDING |
+                  +----+----+
+                       |
+                       v
+                +-------------+
+                | PROCESSING  |
+                +------+------+
+                       |
+              +--------+--------+
+              |                 |
+              v                 v
+        +-----------+      +--------+
+        | COMPLETED |      | FAILED |
+        +-----------+      +--------+
 ```
+
+Failed jobs may enter the retry workflow. Jobs that exceed the retry limit are permanently marked as failed and routed to the DLQ.
 
 ## Getting Started
 
 ### Prerequisites
 
-Make sure you have installed:
-
-- Java 21
-- Docker Desktop
-- PostgreSQL
+- Java 21 (for running locally)
+- Docker Desktop or Docker Engine
 - Git
 
 ### 1. Clone the repository
@@ -110,61 +152,74 @@ git clone https://github.com/hunter7860/distributed-job-processing-system.git
 cd distributed-job-processing-system
 ```
 
-### 2. Configure PostgreSQL
+### 2. Configure environment variables
 
-Create a PostgreSQL database:
+The Docker Compose configuration uses PostgreSQL credentials through environment variables.
 
-```sql
-CREATE DATABASE job_processor;
-```
-
-Set your database password as an environment variable.
-
-**Windows PowerShell:**
+Windows PowerShell:
 
 ```powershell
-$env:DB_PASSWORD="your_postgres_password"
+$env:DB_PASSWORD="postgres"
 ```
 
-Keep your actual password private. Do not commit credentials to GitHub.
+For local development, replace the example password with your own.
 
-### 3. Start RabbitMQ
+### 3. Start the application
 
-Run:
+Build and start all services:
 
 ```bash
-docker compose up -d
+docker compose up --build -d
 ```
 
-RabbitMQ Management Dashboard:
+This starts:
 
-http://localhost:15672
+| Service | Address |
+|---|---|
+| Spring Boot API | http://localhost:8080 |
+| PostgreSQL | localhost:5433 |
+| RabbitMQ | localhost:5673 |
+| RabbitMQ Management | http://localhost:15673 |
 
-Default development credentials:
+RabbitMQ development credentials:
 
 ```text
 Username: guest
 Password: guest
 ```
 
-### 4. Run the application
+Check service status:
 
-**Windows:**
+```bash
+docker compose ps
+```
+
+View application logs:
+
+```bash
+docker compose logs -f app
+```
+
+Stop all services:
+
+```bash
+docker compose down
+```
+
+### 4. Run locally without Dockerizing the application
+
+If PostgreSQL and RabbitMQ are already running with the expected application configuration, start Spring Boot using Maven:
+
+Windows:
 
 ```powershell
 .\mvnw.cmd spring-boot:run
 ```
 
-**Linux/macOS:**
+Linux/macOS:
 
 ```bash
 ./mvnw spring-boot:run
-```
-
-The application starts at:
-
-```text
-http://localhost:8080
 ```
 
 ## API Documentation
@@ -179,7 +234,7 @@ http://localhost:8080/api/v1/jobs
 
 **POST** `/api/v1/jobs`
 
-Request body:
+Request:
 
 ```json
 {
@@ -188,9 +243,9 @@ Request body:
 }
 ```
 
-The API saves the job in PostgreSQL and publishes its ID to RabbitMQ.
+The API persists the job and records an outbox event for asynchronous publishing.
 
-A successful request returns HTTP `201 Created`.
+Successful response: `201 Created`.
 
 ### 2. Get Job by ID
 
@@ -198,11 +253,11 @@ A successful request returns HTTP `201 Created`.
 
 Example:
 
-```text
+```http
 GET /api/v1/jobs/5
 ```
 
-Returns the job details and its current execution status.
+Returns job details, including its current execution status.
 
 ### 3. Get All Jobs
 
@@ -212,7 +267,7 @@ Supports pagination and sorting.
 
 Example:
 
-```text
+```http
 GET /api/v1/jobs?page=0&size=5&sort=createdAt,desc
 ```
 
@@ -222,7 +277,7 @@ GET /api/v1/jobs?page=0&size=5&sort=createdAt,desc
 
 Example:
 
-```text
+```http
 GET /api/v1/jobs?status=COMPLETED&page=0&size=5
 ```
 
@@ -235,31 +290,98 @@ COMPLETED
 FAILED
 ```
 
-## How It Works
+## Testing
 
-1. A client submits a job through the REST API.
-2. The controller validates the incoming request.
-3. The service saves the job in PostgreSQL with `PENDING` status.
-4. The producer publishes the job ID to RabbitMQ.
-5. The consumer receives the job ID from the queue.
-6. The consumer retrieves the job from PostgreSQL.
-7. The job status changes to `PROCESSING`.
-8. The consumer executes the task.
-9. After successful execution, the status changes to `COMPLETED`.
+The project includes unit, service, controller, and database integration tests.
 
-This allows job submission and execution to happen asynchronously.
+Run the complete test suite:
 
-## Future Enhancements
+Windows:
 
-- Retry mechanism for failed jobs.
-- Dead Letter Queue (DLQ).
-- Idempotent message processing.
-- Multiple concurrent worker instances.
-- Improved failure handling and error tracking.
+```powershell
+.\mvnw.cmd -B clean verify
+```
+
+Linux/macOS:
+
+```bash
+./mvnw -B clean verify
+```
+
+### Test Coverage
+
+- Job creation and retrieval.
+- Job claiming and duplicate delivery handling.
+- Retry and dead-letter queue behavior.
+- Transactional outbox publishing.
+- Crash recovery.
+- Execution fencing tokens.
+- REST controller validation.
+- PostgreSQL integration using Testcontainers.
+
+**Latest verified CI result: 45 tests passed, 0 failures, 0 errors, 0 skipped.**
+
+## Continuous Integration
+
+GitHub Actions automatically builds the project and runs the test suite.
+
+The CI workflow includes:
+- Java 21 setup.
+- Maven build and verification.
+- PostgreSQL service for integration testing.
+- Testcontainers-based PostgreSQL tests.
+
+## Project Structure
+
+```text
+job-processor/
+├── .github/
+│   └── workflows/
+│       └── ci.yml
+├── src/
+│   ├── main/
+│   │   ├── java/com/jobprocessor/
+│   │   │   ├── config/
+│   │   │   ├── controller/
+│   │   │   ├── dto/
+│   │   │   ├── entity/
+│   │   │   ├── exception/
+│   │   │   ├── messaging/
+│   │   │   ├── repository/
+│   │   │   └── service/
+│   │   └── resources/
+│   └── test/
+│       ├── java/com/jobprocessor/
+│       └── resources/
+├── .mvn/
+├── Dockerfile
+├── docker-compose.yml
+├── mvnw
+├── mvnw.cmd
+└── pom.xml
+```
+
+## Key Distributed Systems Concepts
+
+This project explores practical backend engineering concepts:
+
+- Asynchronous messaging and producer-consumer architecture.
 - Transactional Outbox Pattern.
-- Unit and integration testing.
-- Dockerized application deployment.
-- Monitoring and observability.
+- At-least-once message delivery considerations.
+- Idempotent job claiming and duplicate delivery protection.
+- Retry queues and dead-letter exchanges.
+- Crash recovery and stale job detection.
+- Fencing tokens for preventing stale workers from overwriting newer execution state.
+- Containerized integration testing and CI automation.
+
+## Future Improvements
+
+- Implement production-grade task handlers and external side-effect idempotency.
+- Extend transactional outbox publishing to all message transitions.
+- Add distributed tracing and metrics.
+- Add authentication and authorization.
+- Introduce configurable worker concurrency and backpressure.
+- Add load testing and performance benchmarks.
 
 ## Author
 
@@ -267,12 +389,4 @@ This allows job submission and execution to happen asynchronously.
 
 GitHub: [@hunter7860](https://github.com/hunter7860)
 
-
-
-git add README.md
-git commit -m "Add project documentation"
-git push origin main
-
----
-
-*This project is being developed incrementally to explore distributed systems concepts, asynchronous processing, message queues, and reliable backend architecture.*
+Repository: [Distributed Job Processing System](https://github.com/hunter7860/distributed-job-processing-system)
