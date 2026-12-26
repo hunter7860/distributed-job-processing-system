@@ -14,8 +14,9 @@ jobs:
     env:
       DB_PASSWORD: postgres
       DOCKER_HOST: unix:///var/run/docker.sock
+      DOCKER_API_VERSION: "1.40"
       TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE: /var/run/docker.sock
-
+      
     services:
       postgres:
         image: postgres:17-alpine
