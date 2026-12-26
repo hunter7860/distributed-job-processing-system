@@ -1,45 +1,46 @@
 package com.jobprocessor.service;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import com.jobprocessor.entity.Job;
 import com.jobprocessor.entity.JobStatus;
-import com.jobprocessor.entity.OutboxEvent;
 import com.jobprocessor.exception.JobNotFoundException;
 import com.jobprocessor.repository.JobRepository;
-import com.jobprocessor.repository.OutboxRepository;
+
 
 @Service
 public class JobService {
 
     private final JobRepository jobRepository;
-    private final OutboxRepository outboxRepository;
+    private final JobCreationService jobCreationService;
 
     public JobService(
             JobRepository jobRepository,
-            OutboxRepository outboxRepository) {
+            JobCreationService jobCreationService) {
         this.jobRepository = jobRepository;
-        this.outboxRepository = outboxRepository;
+        this.jobCreationService = jobCreationService;
     }
 
-    @Transactional
-    public Job createJob(Job job) {
+    public JobCreationResult createJob(Job job) {
 
-        // Step 1: Save the job
-        Job savedJob = jobRepository.save(job);
+        if (job.getIdempotencyKey() == null) {
+            return jobCreationService.createJob(job);
+        }
 
-        // Step 2: Save an event in the Outbox
-        OutboxEvent event = new OutboxEvent(
-                savedJob.getId(),
-                "JOB_CREATED"
-        );
+        try {
+            return jobCreationService.createJob(job);
 
-        outboxRepository.save(event);
+        } catch (DataIntegrityViolationException exception) {
 
-        return savedJob;
+            Job existingJob = jobRepository
+                    .findByIdempotencyKey(job.getIdempotencyKey())
+                    .orElseThrow(() -> exception);
+
+            return new JobCreationResult(existingJob, false);
+        }
     }
 
     public Job getJobById(Long id) {

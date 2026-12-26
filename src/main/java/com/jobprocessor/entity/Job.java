@@ -28,6 +28,8 @@ public class Job {
     private String payload;
     @Column(columnDefinition = "TEXT")
     private String errorMessage;
+    @Column(unique = true)
+    private String idempotencyKey;
 
     @Enumerated(EnumType.STRING)
     private JobStatus status;
@@ -35,6 +37,8 @@ public class Job {
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;
+
+    
 
     public Job() {
     }
@@ -104,5 +108,12 @@ public class Job {
 
     public void setRetryCount(Integer retryCount) {
         this.retryCount = retryCount;
+    }
+    public String getIdempotencyKey() {
+        return idempotencyKey;
+    }
+
+    public void setIdempotencyKey(String idempotencyKey) {
+        this.idempotencyKey = idempotencyKey;
     }
 }
