@@ -38,6 +38,11 @@ public class Job {
 
     private LocalDateTime updatedAt;
 
+    private LocalDateTime processingStartedAt;
+
+    @Column(nullable = false)
+    private Long executionToken = 0L;
+
     
 
     public Job() {
@@ -115,5 +120,20 @@ public class Job {
 
     public void setIdempotencyKey(String idempotencyKey) {
         this.idempotencyKey = idempotencyKey;
+    }
+    public LocalDateTime getProcessingStartedAt() {
+        return processingStartedAt;
+    }
+
+    public void setProcessingStartedAt(LocalDateTime processingStartedAt) {
+        this.processingStartedAt = processingStartedAt;
+    }
+
+    public Long getExecutionToken() {
+        return executionToken;
+    }
+
+    public void setExecutionToken(Long executionToken) {
+        this.executionToken = executionToken;
     }
 }

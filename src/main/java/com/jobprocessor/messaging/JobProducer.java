@@ -20,13 +20,24 @@ public class JobProducer {
     }
 
     public void publishJob(Long jobId) {
+        publishJob(
+                jobId,
+                RabbitMQConfig.JOB_EXCHANGE,
+                RabbitMQConfig.JOB_ROUTING_KEY
+        );
+    }
+
+    public void publishJob(
+            Long jobId,
+            String exchange,
+            String routingKey) {
 
         CorrelationData correlationData =
                 new CorrelationData(UUID.randomUUID().toString());
 
         rabbitTemplate.convertAndSend(
-                RabbitMQConfig.JOB_EXCHANGE,
-                RabbitMQConfig.JOB_ROUTING_KEY,
+                exchange,
+                routingKey,
                 jobId,
                 message -> {
                     message.getMessageProperties()

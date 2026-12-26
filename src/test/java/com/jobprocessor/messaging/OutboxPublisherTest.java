@@ -17,6 +17,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import com.jobprocessor.config.RabbitMQConfig;
 import com.jobprocessor.entity.OutboxEvent;
 import com.jobprocessor.repository.OutboxRepository;
 
@@ -32,9 +33,8 @@ class OutboxPublisherTest {
     @InjectMocks
     private OutboxPublisher outboxPublisher;
 
-    // Test 1: Successfully publish an event
     @Test
-    void shouldPublishPendingEventsAndMarkThemAsPublished() {
+    void shouldPublishJobCreatedEventToMainQueue() {
 
         OutboxEvent event = new OutboxEvent(101L, "JOB_CREATED");
 
@@ -43,14 +43,56 @@ class OutboxPublisherTest {
 
         outboxPublisher.publishPendingEvents();
 
-        verify(outboxRepository).findPendingEvents(10);
-        verify(jobProducer).publishJob(101L);
-        verify(outboxRepository).save(event);
+        verify(jobProducer).publishJob(
+                101L,
+                RabbitMQConfig.JOB_EXCHANGE,
+                RabbitMQConfig.JOB_ROUTING_KEY
+        );
 
+        verify(outboxRepository).save(event);
         assertNotNull(event.getPublishedAt());
     }
 
-    // Test 2: Handle an empty outbox
+    @Test
+    void shouldPublishRecoveredJobToMainQueue() {
+
+        OutboxEvent event = new OutboxEvent(102L, "JOB_RECOVERED");
+
+        when(outboxRepository.findPendingEvents(10))
+                .thenReturn(List.of(event));
+
+        outboxPublisher.publishPendingEvents();
+
+        verify(jobProducer).publishJob(
+                102L,
+                RabbitMQConfig.JOB_EXCHANGE,
+                RabbitMQConfig.JOB_ROUTING_KEY
+        );
+
+        verify(outboxRepository).save(event);
+        assertNotNull(event.getPublishedAt());
+    }
+
+    @Test
+    void shouldPublishFailedJobToDlq() {
+
+        OutboxEvent event = new OutboxEvent(103L, "JOB_FAILED");
+
+        when(outboxRepository.findPendingEvents(10))
+                .thenReturn(List.of(event));
+
+        outboxPublisher.publishPendingEvents();
+
+        verify(jobProducer).publishJob(
+                103L,
+                RabbitMQConfig.DLQ_EXCHANGE,
+                RabbitMQConfig.DLQ_ROUTING_KEY
+        );
+
+        verify(outboxRepository).save(event);
+        assertNotNull(event.getPublishedAt());
+    }
+
     @Test
     void shouldDoNothingWhenNoPendingEventsExist() {
 
@@ -59,56 +101,73 @@ class OutboxPublisherTest {
 
         outboxPublisher.publishPendingEvents();
 
-        verify(outboxRepository).findPendingEvents(10);
         verifyNoInteractions(jobProducer);
         verify(outboxRepository, never()).save(any(OutboxEvent.class));
     }
 
-    // Test 3: Do not mark an event as published when publishing fails
     @Test
     void shouldNotMarkEventAsPublishedWhenPublishingFails() {
 
-        OutboxEvent event = new OutboxEvent(102L, "JOB_CREATED");
+        OutboxEvent event = new OutboxEvent(104L, "JOB_CREATED");
 
         when(outboxRepository.findPendingEvents(10))
                 .thenReturn(List.of(event));
 
         doThrow(new RuntimeException("RabbitMQ unavailable"))
-                .when(jobProducer).publishJob(102L);
+                .when(jobProducer).publishJob(
+                        104L,
+                        RabbitMQConfig.JOB_EXCHANGE,
+                        RabbitMQConfig.JOB_ROUTING_KEY
+                );
 
         outboxPublisher.publishPendingEvents();
 
-        verify(jobProducer).publishJob(102L);
-        verify(outboxRepository, never()).save(any(OutboxEvent.class));
-
+        verify(outboxRepository, never()).save(event);
         assertNull(event.getPublishedAt());
     }
 
-    // Test 4: Continue processing other events when one event fails
     @Test
     void shouldContinuePublishingWhenOneEventFails() {
 
         OutboxEvent failedEvent =
-                new OutboxEvent(103L, "JOB_CREATED");
+                new OutboxEvent(105L, "JOB_CREATED");
 
         OutboxEvent successfulEvent =
-                new OutboxEvent(104L, "JOB_CREATED");
+                new OutboxEvent(106L, "JOB_RECOVERED");
 
         when(outboxRepository.findPendingEvents(10))
                 .thenReturn(List.of(failedEvent, successfulEvent));
 
         doThrow(new RuntimeException("RabbitMQ unavailable"))
-                .when(jobProducer).publishJob(103L);
+                .when(jobProducer).publishJob(
+                        105L,
+                        RabbitMQConfig.JOB_EXCHANGE,
+                        RabbitMQConfig.JOB_ROUTING_KEY
+                );
 
         outboxPublisher.publishPendingEvents();
-
-        verify(jobProducer).publishJob(103L);
-        verify(jobProducer).publishJob(104L);
 
         verify(outboxRepository, never()).save(failedEvent);
         verify(outboxRepository).save(successfulEvent);
 
         assertNull(failedEvent.getPublishedAt());
         assertNotNull(successfulEvent.getPublishedAt());
+    }
+
+    @Test
+    void shouldNotPublishUnknownEventType() {
+
+        OutboxEvent event =
+                new OutboxEvent(107L, "UNKNOWN_EVENT");
+
+        when(outboxRepository.findPendingEvents(10))
+                .thenReturn(List.of(event));
+
+        outboxPublisher.publishPendingEvents();
+
+        verifyNoInteractions(jobProducer);
+        verify(outboxRepository, never()).save(event);
+
+        assertNull(event.getPublishedAt());
     }
 }

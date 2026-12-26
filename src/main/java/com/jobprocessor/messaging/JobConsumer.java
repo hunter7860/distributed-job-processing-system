@@ -9,18 +9,25 @@ import com.jobprocessor.config.RabbitMQConfig;
 import com.jobprocessor.entity.Job;
 import com.jobprocessor.entity.JobStatus;
 import com.jobprocessor.repository.JobRepository;
+import com.jobprocessor.service.JobClaimService;
 
 @Component
 public class JobConsumer {
 
     private final JobRepository jobRepository;
+    private final RabbitTemplate rabbitTemplate;
+    private final JobClaimService jobClaimService;
+
     private static final int MAX_RETRIES = 3;
 
-    private final RabbitTemplate rabbitTemplate;
+    public JobConsumer(
+            JobRepository jobRepository,
+            RabbitTemplate rabbitTemplate,
+            JobClaimService jobClaimService) {
 
-    public JobConsumer(JobRepository jobRepository, RabbitTemplate rabbitTemplate) {
-    this.jobRepository = jobRepository;
-    this.rabbitTemplate = rabbitTemplate;
+        this.jobRepository = jobRepository;
+        this.rabbitTemplate = rabbitTemplate;
+        this.jobClaimService = jobClaimService;
     }
 
     @RabbitListener(queues = RabbitMQConfig.JOB_QUEUE)
@@ -28,17 +35,17 @@ public class JobConsumer {
 
         System.out.println("Received job ID: " + jobId);
 
-        // Step 1: Atomically claim the job
-        int updatedRows = jobRepository.claimJob(jobId);
+        // Step 1: Atomically claim the job and retrieve its token
+        var token = jobClaimService.claimJob(jobId);
 
-        if (updatedRows == 0) {
-            System.out.println(
-                    "Job cannot be claimed. It may not exist or is already being processed: " + jobId
-            );
+        if (token.isEmpty()) {
+            System.out.println("Job cannot be claimed: " + jobId);
             return;
         }
 
-        // Step 2: Fetch the claimed job
+        Long executionToken = token.get();
+
+        // Step 2: Fetch job details
         Job job = jobRepository.findById(jobId).orElse(null);
 
         if (job == null) {
@@ -46,33 +53,42 @@ public class JobConsumer {
             return;
         }
 
-        job.setErrorMessage(null);
-        System.out.println("Processing job: " + job.getTaskName());
+        System.out.println(
+                "Processing job: " + job.getTaskName()
+                        + ", execution token: " + executionToken
+        );
 
         try {
-            // Step 3: Execute the task
+            // Step 3: Execute task
             System.out.println("Executing task...");
 
-            // Temporary condition to test failure handling
             if ("FAIL_TEST".equals(job.getTaskName())) {
-                throw new IllegalStateException("Simulated processing failure");
+                throw new IllegalStateException(
+                        "Simulated processing failure"
+                );
             }
+
             // Actual task execution will go here.
 
-            // Step 4: Mark job as COMPLETED
-            job.setStatus(JobStatus.COMPLETED);
-            job.setErrorMessage(null);
+            // Step 4: Complete only if this worker still owns the job
+            int completedRows =
+                    jobRepository.completeJob(jobId, executionToken);
 
-            jobRepository.save(job);
+            if (completedRows == 0) {
+                System.out.println(
+                        "Stale worker cannot complete job: " + jobId
+                );
+                return;
+            }
 
             System.out.println("Job completed: " + jobId);
 
         } catch (Exception e) {
 
-            // Increment the number of failed attempts
-            job.setRetryCount(
-                (job.getRetryCount() == null ? 0 : job.getRetryCount()) + 1
-            );
+            // Step 5: Prepare failure details
+            int retryCount =
+                    (job.getRetryCount() == null
+                            ? 0 : job.getRetryCount()) + 1;
 
             String error = e.getMessage();
 
@@ -80,12 +96,29 @@ public class JobConsumer {
                 error = e.getClass().getSimpleName();
             }
 
-            job.setErrorMessage(error);
+            JobStatus newStatus =
+                    retryCount < MAX_RETRIES
+                            ? JobStatus.PENDING
+                            : JobStatus.FAILED;
 
-            if (job.getRetryCount() < MAX_RETRIES) {
+            // Step 6: Update only if this worker still owns the job
+            int updated = jobRepository.updateFailedJob(
+                    jobId,
+                    executionToken,
+                    newStatus,
+                    retryCount,
+                    error
+            );
 
-                // Schedule another attempt after 5 seconds
-                job.setStatus(JobStatus.PENDING);
+            if (updated == 0) {
+                System.out.println(
+                        "Stale worker cannot update failed job: " + jobId
+                );
+                return;
+            }
+
+            // Step 7: Publish retry or DLQ message
+            if (newStatus == JobStatus.PENDING) {
 
                 publishPersistentMessage(
                         RabbitMQConfig.RETRY_EXCHANGE,
@@ -94,29 +127,23 @@ public class JobConsumer {
                 );
 
                 System.out.println("Retry scheduled for job: " + jobId);
-                System.out.println("Retry count: " + job.getRetryCount());
 
             } else {
 
-                // Maximum attempts reached
-                job.setStatus(JobStatus.FAILED);
-
-                // Send permanently failed job to DLQ
                 publishPersistentMessage(
                         RabbitMQConfig.DLQ_EXCHANGE,
                         RabbitMQConfig.DLQ_ROUTING_KEY,
                         jobId
                 );
 
-                System.out.println("Maximum retries reached for job: " + jobId);
                 System.out.println("Job moved to DLQ: " + jobId);
             }
 
-            jobRepository.save(job);
-
+            System.out.println("Retry count: " + retryCount);
             System.out.println("Reason: " + error);
         }
     }
+
     private void publishPersistentMessage(
             String exchange,
             String routingKey,

@@ -34,9 +34,11 @@ import com.jobprocessor.entity.OutboxEvent;
 import com.jobprocessor.repository.JobRepository;
 import com.jobprocessor.repository.OutboxRepository;
 import com.jobprocessor.service.JobCreationService;
+import com.jobprocessor.service.JobRecoveryService;
 
 @SpringBootTest(properties = {
-    "spring.rabbitmq.listener.simple.auto-startup=false"
+        "spring.rabbitmq.listener.simple.auto-startup=false",
+        "job.scheduling.enabled=false"
 })
 @Testcontainers
 @Import(PostgresIntegrationTest.RollbackTestConfig.class)
@@ -67,6 +69,9 @@ class PostgresIntegrationTest {
 
     @Autowired
     private RollbackTestService rollbackTestService;
+
+    @Autowired
+    private JobRecoveryService jobRecoveryService;
 
     @BeforeEach
     void cleanDatabase() {
@@ -217,4 +222,64 @@ class PostgresIntegrationTest {
             throw new IllegalStateException("Simulated transaction failure");
         }
     }
+
+    @Test
+    void shouldRecoverStaleProcessingJobInPostgres() {
+
+        Job job = createJob();
+        job.setStatus(JobStatus.PROCESSING);
+        job.setRetryCount(0);
+        job.setProcessingStartedAt(
+                LocalDateTime.now().minusMinutes(2)
+        );
+
+        Job savedJob = jobRepository.saveAndFlush(job);
+
+        jobRecoveryService.recoverStaleJobs();
+
+        Job recoveredJob = jobRepository.findById(savedJob.getId())
+                .orElseThrow();
+
+        assertEquals(JobStatus.PENDING, recoveredJob.getStatus());
+        assertEquals(1, recoveredJob.getRetryCount());
+        assertNull(recoveredJob.getProcessingStartedAt());
+
+        List<OutboxEvent> events = outboxRepository.findAll();
+
+        assertEquals(1, events.size());
+        assertEquals(savedJob.getId(), events.get(0).getJobId());
+        assertEquals("JOB_RECOVERED", events.get(0).getEventType());
+        assertNull(events.get(0).getPublishedAt());
+    }
+
+    @Test
+    void shouldMoveStaleJobToFailedWhenMaximumRetriesReached() {
+
+        Job job = createJob();
+        job.setStatus(JobStatus.PROCESSING);
+        job.setRetryCount(2);
+        job.setProcessingStartedAt(
+                LocalDateTime.now().minusMinutes(2)
+        );
+
+        Job savedJob = jobRepository.saveAndFlush(job);
+
+        jobRecoveryService.recoverStaleJobs();
+
+        Job failedJob = jobRepository.findById(savedJob.getId())
+                .orElseThrow();
+
+        assertEquals(JobStatus.FAILED, failedJob.getStatus());
+        assertEquals(3, failedJob.getRetryCount());
+        assertNull(failedJob.getProcessingStartedAt());
+        assertNotNull(failedJob.getErrorMessage());
+
+        List<OutboxEvent> events = outboxRepository.findAll();
+
+        assertEquals(1, events.size());
+        assertEquals(savedJob.getId(), events.get(0).getJobId());
+        assertEquals("JOB_FAILED", events.get(0).getEventType());
+        assertNull(events.get(0).getPublishedAt());
+    }
+
 }
