@@ -61,4 +61,4 @@ jobs:
         run: chmod +x mvnw
 
       - name: Build and run tests
-        run: ./mvnw -B clean verify
+        run: ./mvnw -B -Dlogging.level.org.testcontainers=DEBUG -Dlogging.level.com.github.dockerjava=DEBUG clean verify
